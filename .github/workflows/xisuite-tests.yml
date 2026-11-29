@@ -1,0 +1,35 @@
+name: XISUITE tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    env:
+      API_URL: ${{ vars.TM_API_URL }}
+      TENANT_SLUG: ${{ vars.TENANT_SLUG }}
+      SPACE_ID: ${{ vars.SPACE_ID }}
+      QA_EMAIL: ${{ secrets.QA_EMAIL }}
+      QA_PASSWORD: ${{ secrets.QA_PASSWORD }}
+      XISUITE_RESULT: results.xml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The tests default to production, so the run stops when Test Management isn't set.
+      - name: Check the Test Management settings
+        run: test -n "$API_URL" && test -n "$TENANT_SLUG" && test -n "$SPACE_ID"
+      - run: npm ci
+      - run: npx playwright test
+      - name: Send results to Test Management
+        if: always() && hashFiles('results.xml') != ''
+        env:
+          XISUITE_TM_KEY: ${{ secrets.XISUITE_TM_KEY }}
+        run: >
+          curl --fail-with-body
+          -H "Authorization: Bearer $XISUITE_TM_KEY" -H "X-Tenant-Slug: $TENANT_SLUG"
+          -F file=@results.xml -F revision=$GITHUB_SHA -F environments=github-actions
+          "$API_URL/spaces/$SPACE_ID/test-management/import/results"
