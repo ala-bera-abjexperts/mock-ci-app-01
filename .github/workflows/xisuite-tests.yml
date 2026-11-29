@@ -21,6 +21,6 @@ jobs:
       - name: Send results to Test Management
         if: always()
         run: |
-          curl --fail-with-body -H "Authorization: Bearer $XISUITE_TM_KEY" -F file=@results.xml "http://localhost:3001/api/v1/spaces/6fce6951-659e-4a78-823c-cb46da465f2f/test-management/import/results"
+          curl --fail-with-body -H "Authorization: Bearer $XISUITE_TM_KEY" -F file=@results.xml "https://sworn-hangout-flight.ngrok-free.dev/api/v1/spaces/6fce6951-659e-4a78-823c-cb46da465f2f/test-management/import/results"
         env:
           XISUITE_TM_KEY: ${{ secrets.XISUITE_TM_KEY || vars.XISUITE_TM_KEY }}
