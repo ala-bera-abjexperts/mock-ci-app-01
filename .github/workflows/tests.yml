@@ -1,0 +1,36 @@
+# XISUITE starts this file after a push to main (Test Management → Settings).
+name: Tests
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit to test; empty tests the branch
+        required: false
+        default: ''
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install
+        run: |
+          corepack enable
+          if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile --config.strict-dep-builds=false; else pnpm install --no-frozen-lockfile --config.strict-dep-builds=false; fi
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      - run: pnpm exec playwright install --with-deps
+      - name: Run tests
+        run: pnpm exec playwright test --reporter=junit
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: results.xml
+      - name: Save results for Test Management
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: results.xml
