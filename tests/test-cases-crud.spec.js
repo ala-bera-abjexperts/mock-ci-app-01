@@ -167,7 +167,3 @@ test.describe("Test cases panel CRUD", () => {
     caseId = "";
   });
 });
-
-console.log(
-  `Test cases panel CRUD self-test completed successfully for space ${SPACE_ID} in tenant ${TENANT_SLUG}`,
-);
