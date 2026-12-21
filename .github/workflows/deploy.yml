@@ -1,0 +1,78 @@
+name: Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  # Stand-in: this mock app has no hosting; replace with the real deploy steps
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Deployed ${GITHUB_SHA}"
+
+  # Starts the tests in Test Management after the deploy and waits for the result; the deploy is not blocked.
+  start-tests:
+    needs: deploy
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Start the tests in Test Management
+        env:
+          TM_KEY: ${{ secrets.XISUITE_TM_KEY }}
+          API_URL: ${{ vars.TM_API_URL || vars.XISUITE_URL }}
+          SPACE_ID: 6fce6951-659e-4a78-823c-cb46da465f2f
+          CONFIG_ID: a4ec22d6-4555-484d-a68d-bfd72c3e2d3f
+          EXECUTION_ID: 192d2ce3-7d29-40f2-87ab-53a7774a225a
+          ENVIRONMENT: production
+          WAIT_MINUTES: 60
+          SEED: ${{ github.run_id }}-${{ github.run_attempt }}-a4ec22d6-4555-484d-a68d-bfd72c3e2d3f
+          PIPELINE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$TM_KEY" ]; then
+            echo "::error::Set the XISUITE_TM_KEY secret to an API key that can start test runs"
+            exit 1
+          fi
+          case "$API_URL" in
+            https://*) ;;
+            *) echo "::error::Set the TM_API_URL variable to the public https address ending in /api/v1"; exit 1 ;;
+          esac
+          TM_URL="${API_URL%/}/spaces/$SPACE_ID/test-management/automation/configs/$CONFIG_ID/trigger"
+          id=$(printf '%s' "$SEED" | sha256sum | cut -c1-32)
+          REQUEST_ID="${id:0:8}-${id:8:4}-5${id:13:3}-8${id:17:3}-${id:20:12}"
+          BODY=$(jq -n --arg target "$EXECUTION_ID" --arg req "$REQUEST_ID" --arg sha "$GITHUB_SHA" \
+            --arg env "$ENVIRONMENT" --arg url "$PIPELINE_URL" \
+            '{target:"execution", target_id:$target, request_id:$req, commit_sha:$sha, environment:$env, pipeline_url:$url}
+            | with_entries(select(.value != ""))')
+          REPLY=$(curl --fail-with-body --silent --show-error --retry 3 \
+            -H "Authorization: Bearer $TM_KEY" -H "Content-Type: application/json" -d "$BODY" "$TM_URL") || {
+            echo "::error::Test Management did not start the tests: $REPLY"
+            exit 1
+          }
+          echo "$REPLY" | jq -r '.data | "Run \(.id): \(.status) \(.error_code // "")"'
+          RUN_URL="${TM_URL%/configs/*}/runs/$(echo "$REPLY" | jq -r '.data.id')"
+          DEADLINE=$(( $(date +%s) + WAIT_MINUTES * 60 ))
+          while :; do
+            STATE=$(echo "$REPLY" | jq -r 'if .data.status == "ERROR" then "error: \(.data.error_code)"
+              elif .data.result_summary.send_pending then "running"
+              else (.data.result_summary.ci.state // "running") end')
+            COUNTS=$(echo "$REPLY" | jq -r '.data.result_summary.counts // empty
+              | "\(.passed // 0) passed, \(.failed // 0) failed, \(.skipped // 0) skipped"')
+            case "$STATE" in
+              queued|running|importing) ;;
+              untracked)
+                echo "::warning::The CI tool gave no run id, so results come back only through its upload"
+                exit 0 ;;
+              passed) echo "::notice::Tests passed. $COUNTS"; exit 0 ;;
+              *) echo "::error::Tests did not pass: $STATE. $COUNTS"; exit 1 ;;
+            esac
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "::error::Tests still running after $WAIT_MINUTES minutes"
+              exit 1
+            fi
+            sleep 30
+            REPLY=$(curl --fail-with-body --silent --show-error --retry 3 \
+              -H "Authorization: Bearer $TM_KEY" "$RUN_URL") || {
+              echo "::error::Test Management did not answer: $REPLY"
+              exit 1
+            }
+          done
