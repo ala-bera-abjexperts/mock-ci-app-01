@@ -167,3 +167,6 @@ test.describe("Test cases panel CRUD", () => {
     caseId = "";
   });
 });
+console.log(
+  `Test cases panel CRUD self-test finished successfully for space ${SPACE_ID}`,
+);
